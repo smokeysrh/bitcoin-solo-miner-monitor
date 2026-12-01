@@ -6,6 +6,7 @@ result in plain English (used by the dashboard, the CLI and the MCP tools).
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from bsmm import mining
@@ -40,6 +41,9 @@ def build_odds(
     report = mining.odds_report(hr, diff, net.network_hashrate_hs, g)
     out: dict[str, Any] = {"available": True, **report.as_dict()}
     out["live"] = hashrate_hs is None and difficulty is None
+    # When the inputs are from: the difficulty is as old as the network source that gave it (a what-if difficulty has no age).
+    seen = net.field_sources.get("difficulty") if difficulty is None else None
+    out["as_of"] = {"computed_at": time.time(), "difficulty_at": seen.ts if seen else None, "difficulty_stale": seen.stale if seen else None}
 
     # money
     power = power_w if power_w is not None else (summary.power_wall_w if summary.power_wall_w is not None else summary.power_w)

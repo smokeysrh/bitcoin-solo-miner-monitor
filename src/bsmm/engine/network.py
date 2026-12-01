@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -131,6 +132,8 @@ class NetworkService:
         self.demo = demo
         #: callable returning the payout addresses to watch (provided by the app: fleet + settings)
         self.watch_addresses: Any = watch_addresses or (lambda: [])
+        #: callable returning the ids of the miners that pay out to an address (provided by the app: the fleet)
+        self.devices_for_address: Callable[[str], list[str]] = lambda _address: []
         self.state = NetworkState()
         self._pollers: dict[str, _Poller] = {}
         self._task: asyncio.Task[None] | None = None
@@ -525,6 +528,12 @@ class NetworkService:
             await self.store.kv_set("blocks.last_checked", h)
 
     async def record_block_found(self, block: BlockInfo, address: str | None, *, source: str, device_id: str | None = None) -> bool:
+        # A block pays an address, not a miner. Name a miner only when exactly one reports that address; with several
+        # miners on one address the chain cannot say which one found it, so the row keeps no device.
+        if device_id is None and address:
+            candidates = self.devices_for_address(address)
+            if len(candidates) == 1:
+                device_id = candidates[0]
         # The block row and its alert event commit together: a failure between them rolls both back, so a retry
         # cannot find the block already stored and skip the event.
         async with self.store.db.tx():
