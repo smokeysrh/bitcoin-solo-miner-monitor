@@ -130,6 +130,27 @@ async def test_node_answer_says_whether_it_is_synced(api):
     assert await synced(None) is None
 
 
+async def test_node_sync_is_unknown_while_the_node_reports_an_error_or_has_not_reported_its_counts(api):
+    c, ctx, _ = api
+
+    async def synced(node: NodeStatus):
+        ctx.network.state = NetworkState(node=node)
+        body = (await c.get("/api/v1/node")).json()
+        assert body["configured"] is True
+        return body["synced"]
+
+    # The shape a node gives while it loads its block index (RPC -28): it answers, says why it is not ready, and has no counts.
+    warming_up = NodeStatus(reachable=True, error="the node is still starting up (loading the block index)")
+    assert warming_up.synced is True, "the model property alone would say true here"
+    assert await synced(warming_up) is None
+    assert await synced(NodeStatus(reachable=True, error="node says: boom", blocks=100, headers=100, initial_block_download=False)) is None, \
+        "an error wins over counts left from an earlier reading"
+    assert await synced(NodeStatus(reachable=True)) is None, "reachable with nothing reported yet"
+    assert await synced(NodeStatus(reachable=True, initial_block_download=False)) is None, "no block or header counts"
+    assert await synced(NodeStatus(reachable=True, blocks=100, headers=100)) is None, "first download state missing"
+    assert await synced(NodeStatus(reachable=True, initial_block_download=True)) is False, "first download is known without counts"
+
+
 # --- a read token is enough, and only that ----------------------------------------------------------------------------------
 
 
@@ -230,8 +251,8 @@ async def test_nothing_a_read_token_can_fetch_holds_a_secret(api):
         await reader.aclose()
 
 
-async def test_with_no_password_the_server_says_it_is_not_checking_tokens(api):
-    # The recipe tells a consumer to read via from /auth/me: 'none' means no token is being checked at all.
+async def test_with_no_password_a_call_without_a_token_is_answered_as_admin_via_none(api):
+    # The recipe tells a consumer to read via from /auth/me: 'none' is the fallback, so a consumer that needs its token accepted requires 'token'.
     c, *_ = api
     assert (await c.get("/api/v1/auth/me")).json() == {"name": "local", "scope": "admin", "via": "none"}
 
@@ -251,6 +272,35 @@ async def test_a_missing_or_revoked_token_gets_the_stable_401_and_the_data_calls
     finally:
         await reader.aclose()
         await anon.aclose()
+
+
+async def test_a_valid_read_token_gives_via_token_with_public_read_on(api):
+    c, ctx, _ = api
+    reader, _made = await protect_and_make_read_client(c, ctx)
+    anon = client_for(ctx)
+    try:
+        assert (await c.patch("/api/v1/settings", json={"auth": {"public_read": True}})).status_code == 200
+        assert (await reader.get("/api/v1/auth/me")).json() == {"name": "token:feed", "scope": "read", "via": "token"}
+        assert (await anon.get("/api/v1/auth/me")).json() == {"name": "public", "scope": "read", "via": "public"}
+    finally:
+        await reader.aclose()
+        await anon.aclose()
+
+
+async def test_a_revoked_token_falls_back_to_public_read_when_it_is_on_and_gets_401_when_it_is_off(api):
+    c, ctx, _ = api
+    reader, made = await protect_and_make_read_client(c, ctx)
+    try:
+        assert (await c.patch("/api/v1/settings", json={"auth": {"public_read": True}})).status_code == 200
+        assert (await c.delete(f"/api/v1/auth/tokens/{made['id']}")).json() == {"ok": True}
+        fallback = await reader.get("/api/v1/auth/me")
+        assert fallback.status_code == 200 and fallback.json()["via"] == "public"
+        assert (await reader.get("/api/v1/fleet")).status_code == 200
+        assert (await c.patch("/api/v1/settings", json={"auth": {"public_read": False}})).status_code == 200
+        refused = await reader.get("/api/v1/auth/me")
+        assert refused.status_code == 401 and refused.json()["error"]["code"] == "auth_required"
+    finally:
+        await reader.aclose()
 
 
 # --- the recipe -----------------------------------------------------------------------------------------------------------

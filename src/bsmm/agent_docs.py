@@ -64,16 +64,18 @@ NODE_REFUSAL_FLOW: list[str] = [
 DATA_FEED_RECIPE: list[dict[str, Any]] = [
     {"step": 1, "goal": "Check how this server is protected",
      "request": {"method": "GET", "path": "/api/v1/meta"},
-     "notes": "Anyone can call it. auth.mode 'password' means every call below needs a token. auth.mode 'none' means every call is accepted: any computer on the network can do everything, "
-              "wrong token included. Ask the user to set a password (Settings > Security, or bsmm password) before another app gets access."},
+     "notes": "Anyone can call it. A valid token is always checked first and gives its own scope. Without one, auth.mode 'password' with auth.public_read false answers 401 auth_required, "
+              "auth.mode 'password' with auth.public_read true answers GET calls as public read, and auth.mode 'none' answers every call as admin: any computer on the network can do everything. "
+              "Ask the user to set a password (Settings > Security, or bsmm password) before another app gets access."},
     {"step": 2, "goal": "Create a read token for the app",
      "request": {"method": "POST", "path": "/api/v1/auth/tokens", "body": {"name": "my app", "scope": "read", "expires_days": 365}},
      "notes": "Needs an admin session or admin token, so the user does this step. On the server itself: bsmm token create --name \"my app\" --scope read --days 365. "
               "The token is shown once. Keep it in the app's secret store, out of logs and chat. Send it on every call as 'Authorization: Bearer <token>'."},
     {"step": 3, "goal": "Confirm the token and its scope",
      "request": {"method": "GET", "path": "/api/v1/auth/me"},
-     "notes": "Expect scope 'read' and via 'token'. via 'none' or 'public' means the server ignores tokens (no password, or public read is on): data still flows. "
-              "401 auth_required: the token is wrong, revoked or expired; stop and ask the user for a new one."},
+     "notes": "Expect scope 'read' and via 'token', which shows the server accepted the token. via 'public' or 'none' shows the token was absent or not accepted and a fallback answered (public read, or no password): data still flows. "
+              "An app that must be sure its token works requires via 'token' and asks the user for a new token otherwise. "
+              "401 auth_required: the token is wrong, revoked or expired and no fallback applies (password mode with auth.public_read false, as GET /api/v1/meta reports); stop and ask the user for a new one."},
     {"step": 4, "goal": "Miners: state, readings, shares, firmware (every 30 to 60 s)",
      "request": {"method": "GET", "path": "/api/v1/devices"},
      "notes": "One entry per miner: id, name, model (model_override replaces it when set), status, status_since, last_seen_at, consecutive_failures, firmware, hashrate_smooth_hs (about 45 s), "
@@ -107,7 +109,7 @@ DATA_FEED_RECIPE: list[dict[str, Any]] = [
     {"step": 12, "goal": "Revoke or rotate the token",
      "request": {"method": "DELETE", "path": "/api/v1/auth/tokens/{token_id}"},
      "notes": "Admin only. Rotate: create the new token (step 2), switch the app to it, check last_used_at on the new one in GET /api/v1/auth/tokens, then delete the old one. "
-              "From the server: bsmm token list, bsmm token revoke <id>. A revoked token gets 401 on its next call."},
+              "From the server: bsmm token list, bsmm token revoke <id>. With auth.public_read false in password mode, a revoked token gets 401 on its next call; with auth.public_read true, its next call falls back to public read and /api/v1/auth/me shows via 'public'."},
 ]
 
 #: How a consumer tells fresh from stale, how often to ask, what the errors mean.
@@ -125,7 +127,7 @@ DATA_FEED_NOTES: list[str] = [
     "In odds, hashrate and network_hashrate are H/s, difficulty is a plain number, probability is a fraction from 0 to 1, and economics amounts are in economics.currency.",
     "Which miner found a block: a block pays an address, so GET /api/v1/blocks/found names a miner only when one miner used that address. A miner's own block counter going up is a block_found event in GET /api/v1/events?type=block_found "
     "with data.source 'device' and its device_id.",
-    "Errors are {\"error\": {\"code\", \"message\", \"hint\", \"status\"}}; switch on code. 401 auth_required: token missing, wrong, revoked or expired, so stop and ask the user. 403 insufficient_scope: the token is too weak for that call. "
+    "Errors are {\"error\": {\"code\", \"message\", \"hint\", \"status\"}}; switch on code. 401 auth_required: no valid token and no fallback applies (password mode with auth.public_read false), so stop and ask the user. 403 insufficient_scope: the token is too weak for that call. "
     "400 invalid_host: use the server's LAN IP address in the URL, or ask the user to list the host name in BSMM_ALLOWED_HOSTS. 404 not_found: the miner was removed. "
     "429 rate_limited exists only on POST /api/v1/auth/login: the data calls are unlimited. 502 or a timeout: keep showing the last good answer with its age and retry later.",
     "Reaching the server from another computer: it listens on every network card, port 8420, by default (BSMM_HOST and BSMM_PORT change that). Use http://<server LAN IP>:8420.",

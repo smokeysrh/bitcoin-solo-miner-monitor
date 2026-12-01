@@ -19,6 +19,7 @@ from bsmm.sources.base import (
     URL_LOGIN_HINT,
     URL_LOGIN_MESSAGE,
     ConnectionTest,
+    NodeStatus,
     SourceError,
     hide_url_login,
     url_has_login,
@@ -41,13 +42,26 @@ async def network(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(req
     return ctx.network.state.model_dump(mode="json", exclude={"pools"})
 
 
+def node_synced(n: NodeStatus | None) -> bool | None:
+    """True or False only from the node's own sync evidence; None (unknown) for no node, no answer, an error or missing counts."""
+    if n is None or not n.reachable or n.error is not None:
+        return None
+    if n.initial_block_download:
+        return False
+    if n.initial_block_download is None or n.blocks is None or n.headers is None:
+        return None
+    return n.synced
+
+
 @router.get("/node", tags=["bitcoin"], operation_id="getNode", summary="Your Bitcoin node: sync, peers, mempool, version",
-            description="`synced` is true when the node answers, has finished its first download and is at most 2 blocks behind its headers; "
-            "`null` when the node is unconfigured or silent. `node.checked_at` (Unix seconds) is when the node was last asked.")
+            description="`synced` is true when the node answers without an error, has finished its first download and is at most 2 blocks behind its headers; "
+            "false while it is still in its first download or more than 2 blocks behind; "
+            "`null` when the node is unconfigured, silent, reports an error (such as still starting up) or has not yet reported its block and header counts. "
+            "`node.checked_at` (Unix seconds) is when the node was last asked.")
 async def node(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     n = ctx.network.state.node
     return {"configured": n is not None, "node": n.model_dump(mode="json") if n else None, "behind_by": ctx.network.state.node_behind_by,
-            "synced": n.synced if n is not None and n.reachable else None}
+            "synced": node_synced(n)}
 
 
 @router.get("/pool", tags=["bitcoin"], operation_id="getPool", summary="Your pool's view of your workers and best shares",
