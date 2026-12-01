@@ -19,6 +19,7 @@ from bsmm.sources.base import (
     URL_LOGIN_HINT,
     URL_LOGIN_MESSAGE,
     ConnectionTest,
+    NodeStatus,
     SourceError,
     hide_url_login,
     url_has_login,
@@ -41,15 +42,40 @@ async def network(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(req
     return ctx.network.state.model_dump(mode="json", exclude={"pools"})
 
 
-@router.get("/node", tags=["bitcoin"], operation_id="getNode", summary="Your Bitcoin node: sync, peers, mempool, version")
+def node_synced(n: NodeStatus | None) -> bool | None:
+    """True or False only from the node's own sync evidence; None (unknown) for no node, no answer, an error or missing counts."""
+    if n is None or not n.reachable or n.error is not None:
+        return None
+    if n.initial_block_download:
+        return False
+    if n.initial_block_download is None or n.blocks is None or n.headers is None:
+        return None
+    return n.synced
+
+
+@router.get("/node", tags=["bitcoin"], operation_id="getNode", summary="Your Bitcoin node: sync, peers, mempool, version",
+            description="`synced` is true when the node answers without an error, has finished its first download and is at most 2 blocks behind its headers; "
+            "false while it is still in its first download or more than 2 blocks behind; "
+            "`null` when the node is unconfigured, silent, reports an error (such as still starting up) or has not yet reported its block and header counts. "
+            "`node.checked_at` (Unix seconds) is when the node was last asked.")
 async def node(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     n = ctx.network.state.node
-    return {"configured": n is not None, "node": n.model_dump(mode="json") if n else None, "behind_by": ctx.network.state.node_behind_by}
+    return {"configured": n is not None, "node": n.model_dump(mode="json") if n else None, "behind_by": ctx.network.state.node_behind_by,
+            "synced": node_synced(n)}
 
 
-@router.get("/pool", tags=["bitcoin"], operation_id="getPool", summary="Your pool's view of your workers and best shares")
+@router.get("/pool", tags=["bitcoin"], operation_id="getPool", summary="Your pool's view of your workers and best shares",
+            description="Each worker carries `device_ids`: the miners whose last reading says they mine to that payout address under that "
+            "worker name (empty when none matches, more than one when miners share a worker name). `checked_at` (Unix seconds) is when the pool was last asked; "
+            "`last_share` and a worker's `last_seen` are Unix seconds as the pool reports them.")
 async def pool(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
-    return {"pools": [p.model_dump(mode="json") for p in ctx.network.state.pools]}
+    pools: list[dict[str, Any]] = []
+    for p in ctx.network.state.pools:
+        out = p.model_dump(mode="json")
+        for worker, shown in zip(p.workers, out["workers"], strict=True):
+            shown["device_ids"] = ctx.fleet.device_ids_for_address(p.address, worker.name) if p.address else []
+        pools.append(out)
+    return {"pools": pools}
 
 
 @router.get("/blocks/recent", tags=["bitcoin"], operation_id="getRecentBlocks", summary="The latest blocks on the chain")
@@ -71,7 +97,11 @@ async def solo_blocks(ctx: AppContext = Depends(get_ctx), _: Principal = Depends
     return {**flagged.model_dump(mode="json"), "pools": [{"slug": p.slug, "name": p.name} for p in SOLO_POOLS], "limit": SOLO_BLOCKS_LIMIT}
 
 
-@router.get("/blocks/found", tags=["bitcoin"], operation_id="getBlocksFound", summary="Blocks that paid one of your addresses (hopefully a long list)")
+@router.get("/blocks/found", tags=["bitcoin"], operation_id="getBlocksFound", summary="Blocks that paid one of your addresses (hopefully a long list)",
+            description="The permanent list, newest first; `ts` is the block's own time and `reward_sats` its reward in satoshis. `device_id` names a miner "
+            "only when exactly one miner reported the paying address as its payout address when the block was recorded; otherwise it is null, "
+            "because a block pays an address. `data.pool` is the pool name the chain source shows for the block, or null. "
+            "A miner's own block counter going up is a `block_found` event with `data.source` set to `device`.")
 async def blocks_found(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     blocks = await ctx.store.list_blocks_found()
     return {
@@ -89,7 +119,11 @@ async def blocks_found(ctx: AppContext = Depends(get_ctx), _: Principal = Depend
     description="With no parameters it uses your live fleet hashrate and the current difficulty. Add `hashrate_ths` and/or `difficulty` "
     "to ask 'what if I had 50 TH/s?' or 'what if difficulty doubles?'. `growth` models the network growing by that fraction per year "
     "(0.3 = 30%). `horizons.ten_minutes` gives Next 10 minutes: a fixed 600-second Poisson window, not the chance of winning "
-    "the very next network block. Bitcoin targets 10-minute blocks; the exact future block time is unknown.",
+    "the very next network block. Bitcoin targets 10-minute blocks; the exact future block time is unknown. "
+    "Units: `hashrate` and `network_hashrate` are H/s, `difficulty` is a plain number, `expected_seconds`, `median_seconds` and `horizons.*.seconds` are seconds, "
+    "`probability` is a fraction from 0 to 1, and `economics` amounts are in `economics.currency`, with `price_per_kwh` the price of one kWh. "
+    "`as_of` says how old the inputs are: `computed_at` is this answer's time, `difficulty_at` (Unix seconds) and `difficulty_stale` come from the network source "
+    "(both null for a what-if difficulty).",
 )
 async def odds(
     hashrate_ths: float | None = Query(None, ge=0, allow_inf_nan=False, description="Hashrate in TH/s to use instead of your fleet's"),

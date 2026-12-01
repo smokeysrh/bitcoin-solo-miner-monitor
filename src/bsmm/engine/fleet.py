@@ -528,6 +528,16 @@ class Fleet:
                     seen.append(p.address)
         return seen
 
+    def device_ids_for_address(self, address: str, worker: str | None = None) -> list[str]:
+        """Ids of the miners whose reported pools use this payout address (and this worker name, when given).
+
+        Uses each miner's last reading, so an offline miner still counts. Sorted, so the answer is stable.
+        """
+        return sorted(
+            rt.device.id for rt in self.runtimes.values()
+            if rt.telemetry and any(p.address == address and (worker is None or p.worker == worker) for p in rt.telemetry.pools)
+        )
+
     # -- polling -----------------------------------------------------------------------------------------------------
 
     def _interval_for(self, rt: DeviceRuntime) -> float:

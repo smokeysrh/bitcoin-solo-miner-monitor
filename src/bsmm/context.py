@@ -65,6 +65,7 @@ class AppContext:
         ctx = cls(config, store, settings, bus, events, http, fleet, network, notifier, alerts, discovery, auth, SoloBlocksService(network))
         fleet.difficulty_provider = network.difficulty
         network.watch_addresses = fleet.all_addresses
+        network.devices_for_address = fleet.device_ids_for_address
         return ctx
 
     async def start(self) -> None:
