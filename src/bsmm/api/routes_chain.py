@@ -42,8 +42,8 @@ async def network(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(req
 
 
 @router.get("/node", tags=["bitcoin"], operation_id="getNode", summary="Your Bitcoin node: sync, peers, mempool, version",
-            description="`synced` is true when the node answers, is not in its first download and is at most 2 blocks behind its headers; "
-            "`null` when no node is set up or it did not answer. `node.checked_at` (Unix seconds) is when the node was last asked.")
+            description="`synced` is true when the node answers, has finished its first download and is at most 2 blocks behind its headers; "
+            "`null` when the node is unconfigured or silent. `node.checked_at` (Unix seconds) is when the node was last asked.")
 async def node(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     n = ctx.network.state.node
     return {"configured": n is not None, "node": n.model_dump(mode="json") if n else None, "behind_by": ctx.network.state.node_behind_by,
@@ -86,8 +86,8 @@ async def solo_blocks(ctx: AppContext = Depends(get_ctx), _: Principal = Depends
 @router.get("/blocks/found", tags=["bitcoin"], operation_id="getBlocksFound", summary="Blocks that paid one of your addresses (hopefully a long list)",
             description="The permanent list, newest first; `ts` is the block's own time and `reward_sats` its reward in satoshis. `device_id` names a miner "
             "only when exactly one miner reported the paying address as its payout address when the block was recorded; otherwise it is null, "
-            "because a block pays an address, not a miner. `data.pool` is the pool name the chain source shows for the block, or null. "
-            "A miner's own block counter going up is a `block_found` event with `data.source` set to `device`, not a row here.")
+            "because a block pays an address. `data.pool` is the pool name the chain source shows for the block, or null. "
+            "A miner's own block counter going up is a `block_found` event with `data.source` set to `device`.")
 async def blocks_found(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     blocks = await ctx.store.list_blocks_found()
     return {

@@ -11,7 +11,7 @@ import re
 import time
 
 import httpx
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 
 from bsmm.agent_docs import DATA_FEED_NOTES, DATA_FEED_RECIPE, agent_guide, llms_txt
 from bsmm.api.app import create_app
@@ -182,15 +182,19 @@ async def test_a_read_token_is_refused_on_every_route_above_read(api):
     reader, _made = await protect_and_make_read_client(c, ctx)
     checked: list[tuple[str, str]] = []
     try:
-        for route in create_app(ctx=ctx).routes:
-            if not isinstance(route, APIRoute) or not route.path.startswith("/api/v1"):
+        # FastAPI >= 0.148 keeps `include_router(..., prefix=...)` as one lazy `_IncludedRouter` entry in `app.routes`, so the
+        # `/api/v1` routes are not listed there as APIRoute objects. `iter_route_contexts` expands each entry into its routes
+        # with the effective (prefixed) path and methods.
+        for route in iter_route_contexts(create_app(ctx=ctx).routes):
+            path = route.path or ""
+            if not isinstance(route.original_route, APIRoute) or not path.startswith("/api/v1"):
                 continue
-            for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-                if (method == "GET" and route.path not in ABOVE_READ_GETS) or (method, route.path) in READ_SCOPE_POSTS:
+            for method in sorted((route.methods or set()) - {"HEAD", "OPTIONS"}):
+                if (method == "GET" and path not in ABOVE_READ_GETS) or (method, path) in READ_SCOPE_POSTS:
                     continue
-                r = await reader.request(method, PLACEHOLDER.sub("x", route.path), json={} if method != "GET" else None)
-                assert r.status_code == 403 and r.json()["error"]["code"] == "insufficient_scope", f"{method} {route.path}: {r.status_code} {r.text}"
-                checked.append((method, route.path))
+                r = await reader.request(method, PLACEHOLDER.sub("x", path), json={} if method != "GET" else None)
+                assert r.status_code == 403 and r.json()["error"]["code"] == "insufficient_scope", f"{method} {path}: {r.status_code} {r.text}"
+                checked.append((method, path))
     finally:
         await reader.aclose()
     # Guard the guard: the walk really reached the routes that matter, so a renamed path cannot empty it.

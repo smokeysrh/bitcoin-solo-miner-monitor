@@ -64,21 +64,21 @@ NODE_REFUSAL_FLOW: list[str] = [
 DATA_FEED_RECIPE: list[dict[str, Any]] = [
     {"step": 1, "goal": "Check how this server is protected",
      "request": {"method": "GET", "path": "/api/v1/meta"},
-     "notes": "No login needed. auth.mode 'password' means every call below needs a token. auth.mode 'none' means nothing is checked: any computer on the network can do everything, "
-              "and a wrong token is let through too. Ask the user to set a password (Settings > Security, or bsmm password) before another app gets access."},
+     "notes": "Anyone can call it. auth.mode 'password' means every call below needs a token. auth.mode 'none' means every call is accepted: any computer on the network can do everything, "
+              "wrong token included. Ask the user to set a password (Settings > Security, or bsmm password) before another app gets access."},
     {"step": 2, "goal": "Create a read token for the app",
      "request": {"method": "POST", "path": "/api/v1/auth/tokens", "body": {"name": "my app", "scope": "read", "expires_days": 365}},
      "notes": "Needs an admin session or admin token, so the user does this step. On the server itself: bsmm token create --name \"my app\" --scope read --days 365. "
-              "The token is shown once. Keep it in the app's secret store, never in logs or chat. Send it on every call as 'Authorization: Bearer <token>'."},
+              "The token is shown once. Keep it in the app's secret store, out of logs and chat. Send it on every call as 'Authorization: Bearer <token>'."},
     {"step": 3, "goal": "Confirm the token and its scope",
      "request": {"method": "GET", "path": "/api/v1/auth/me"},
-     "notes": "Expect scope 'read' and via 'token'. via 'none' or 'public' means the server does not check tokens (no password, or public read is on): data still flows, but the token protects nothing. "
+     "notes": "Expect scope 'read' and via 'token'. via 'none' or 'public' means the server ignores tokens (no password, or public read is on): data still flows. "
               "401 auth_required: the token is wrong, revoked or expired; stop and ask the user for a new one."},
     {"step": 4, "goal": "Miners: state, readings, shares, firmware (every 30 to 60 s)",
      "request": {"method": "GET", "path": "/api/v1/devices"},
      "notes": "One entry per miner: id, name, model (model_override replaces it when set), status, status_since, last_seen_at, consecutive_failures, firmware, hashrate_smooth_hs (about 45 s), "
-              "and telemetry with ts, hashrate_hs, hashrate_1m_hs (null when the firmware does not report it), temp_asic_c, power_w, efficiency_j_th, uptime_s, best_diff, shares_accepted, shares_rejected. "
-              "One miner: GET /api/v1/devices/{id}. Do not call POST /api/v1/devices/{id}/poll to refresh: the app already reads each miner."},
+              "and telemetry with ts, hashrate_hs, hashrate_1m_hs (null when the firmware leaves it out), temp_asic_c, power_w, efficiency_j_th, uptime_s, best_diff, shares_accepted, shares_rejected. "
+              "One miner: GET /api/v1/devices/{id}. Skip POST /api/v1/devices/{id}/poll: the app already reads each miner."},
     {"step": 5, "goal": "Fleet totals (every 30 to 60 s)",
      "request": {"method": "GET", "path": "/api/v1/fleet"},
      "notes": "updated_at is the server's clock at the moment of the call: use it as 'now' when you work out how old other times are."},
@@ -99,7 +99,7 @@ DATA_FEED_RECIPE: list[dict[str, Any]] = [
     {"step": 10, "goal": "Blocks you found: the permanent list (every 1 to 5 minutes)",
      "request": {"method": "GET", "path": "/api/v1/blocks/found"},
      "notes": "blocks[]: height, ts, hash, address, reward_sats, device_id, source, data.pool. device_id is set only when exactly one miner used the paying address, otherwise null. "
-              "orphaned[] holds found blocks the chain later replaced; they are not counted."},
+              "orphaned[] holds found blocks the chain later replaced; they are left out of the count."},
     {"step": 11, "goal": "Alerts and the activity log (every 30 to 60 s)",
      "request": {"method": "GET", "path": "/api/v1/alerts/active"},
      "notes": "Each active alert has since, severity, title, device_id. The log: GET /api/v1/events?since=<Unix seconds>&limit=500, newest first, with ts, type, severity, device_id, title, id. "
@@ -112,13 +112,13 @@ DATA_FEED_RECIPE: list[dict[str, Any]] = [
 
 #: How a consumer tells fresh from stale, how often to ask, what the errors mean.
 DATA_FEED_NOTES: list[str] = [
-    "A read token can only look. It cannot change anything, and no call returns a secret (RPC passwords, bot tokens, webhook URLs and the password are never sent). "
-    "It does show miner addresses, payout addresses, settings and the addresses of your sources, so keep it as private as the dashboard.",
+    "A read token can only look, and secrets stay on the server (RPC passwords, bot tokens, webhook URLs, the password). "
+    "Responses include miner addresses, payout addresses, settings and the addresses of your sources, so keep the token as private as the dashboard.",
     "How often: the app reads each miner every 10 s by default and its node or pool every 12 to 60 s. Asking more often gives the same numbers. Poll one call at a time and keep the last good answer.",
-    "Times are Unix seconds (UTC): ts, since, status_since, last_seen, last_share and every name ending in _at or _ts. The exception is estimated_date (in epoch and halving), which is ISO 8601 text. Work out an age as server now minus the time, with server now taken from GET /api/v1/fleet updated_at, not from your own clock.",
+    "Times are Unix seconds (UTC): ts, since, status_since, last_seen, last_share and every name ending in _at or _ts. The exception is estimated_date (in epoch and halving), which is ISO 8601 text. Work out an age as server now minus the time, with server now taken from GET /api/v1/fleet updated_at.",
     "A miner is current when its status is online, degraded or paused and telemetry.ts is no older than the larger of 30 s and three polling periods (its poll_interval_s, else settings polling.interval_s). "
-    "GET /metrics gives that verdict ready-made as bsmm_device_up (read scope). An offline miner keeps its last reading in telemetry: show it with telemetry.ts and last_seen_at, never as current. "
-    "null means the miner did not report that value; it is not zero.",
+    "GET /metrics gives that verdict ready-made as bsmm_device_up (read scope). An offline miner keeps its last reading in telemetry: show it as old, with telemetry.ts and last_seen_at. "
+    "null means the miner left that value out; 0 is a real reading.",
     "network.stale is true when the height or difficulty is older than 10 minutes or its source failed its last poll; network.field_sources.<field> gives that value's source, ts and stale. "
     "epoch.seconds_remaining was worked out at network.updated_at, so count down from epoch.estimated_date when it is set. For the pool use checked_at, reachable and error; for the node, node.checked_at and node.reachable.",
     "Units are in the field names: hashrate_hs is H/s, power_w watts, temp_asic_c Celsius, efficiency_j_th J/TH, *_s seconds, *_pct percent, reward_sats satoshis. "
@@ -127,7 +127,7 @@ DATA_FEED_NOTES: list[str] = [
     "with data.source 'device' and its device_id.",
     "Errors are {\"error\": {\"code\", \"message\", \"hint\", \"status\"}}; switch on code. 401 auth_required: token missing, wrong, revoked or expired, so stop and ask the user. 403 insufficient_scope: the token is too weak for that call. "
     "400 invalid_host: use the server's LAN IP address in the URL, or ask the user to list the host name in BSMM_ALLOWED_HOSTS. 404 not_found: the miner was removed. "
-    "429 rate_limited exists only on POST /api/v1/auth/login: the data calls are not rate limited. 502 or a timeout: keep showing the last good answer with its age and retry later.",
+    "429 rate_limited exists only on POST /api/v1/auth/login: the data calls are unlimited. 502 or a timeout: keep showing the last good answer with its age and retry later.",
     "Reaching the server from another computer: it listens on every network card, port 8420, by default (BSMM_HOST and BSMM_PORT change that). Use http://<server LAN IP>:8420.",
 ]
 
