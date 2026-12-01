@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from typing import Any, ClassVar, NamedTuple
 
@@ -10,6 +11,7 @@ from bsmm.sources.base import (
     BlockInfo,
     ConnectionTest,
     DataSource,
+    NetworkHistory,
     NetworkSnapshot,
     SourceBadResponse,
     SourceError,
@@ -18,6 +20,56 @@ from bsmm.sources.base import (
 from bsmm.units import to_float, to_int
 
 DEFAULT_URL = "https://mempool.space"
+
+
+class HistoryRange(NamedTuple):
+    days: int
+    path: str  # mempool.space's name for the range, as in /api/v1/mining/hashrate/{path}
+
+
+#: The history ranges offered, by the app's own name (days or years). The one place to add a range.
+HISTORY_RANGES: dict[str, HistoryRange] = {
+    "90d": HistoryRange(90, "3m"),
+    "180d": HistoryRange(180, "6m"),
+    "1y": HistoryRange(365, "1y"),
+    "2y": HistoryRange(730, "2y"),
+}
+DEFAULT_HISTORY_RANGE = "1y"
+#: A long range is thinned to about this many points per series (2 years of daily values is 730), so a reply
+#: with finer steps than expected cannot make the answer or the chart large.
+MAX_HISTORY_POINTS = 1500
+
+
+def _thin(points: list[tuple[float, float]], limit: int = MAX_HISTORY_POINTS) -> list[tuple[float, float]]:
+    """At most about ``limit`` points, evenly spread, always keeping the newest."""
+    if len(points) <= limit:
+        return points
+    kept = points[:: math.ceil(len(points) / limit)]
+    if kept[-1] != points[-1]:
+        kept.append(points[-1])
+    return kept
+
+
+def _history_points(rows: Any, value_key: str, what: str, *, minimum_exclusive: bool) -> list[tuple[float, float]]:
+    """Readable ``(time, value)`` points of one history list, oldest first, one per time.
+
+    A row without a usable time or value is skipped. A list that has rows but no readable one is a bad reply, not an
+    empty history. ``minimum_exclusive`` is for values that can never be zero (difficulty).
+    """
+    if not isinstance(rows, list):
+        raise SourceBadResponse(f"the {what} history was not a list")
+    points: dict[float, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        ts = to_float(row.get("timestamp", row.get("time")))  # the hashrate rows say timestamp; difficulty rows may say time
+        value = to_float(row.get(value_key))
+        if ts is None or ts <= 0 or value is None or value < 0 or (minimum_exclusive and value == 0):
+            continue
+        points[ts] = value
+    if rows and not points:
+        raise SourceBadResponse(f"no point in the {what} history could be read")
+    return sorted(points.items())
 
 
 class SoloPool(NamedTuple):
@@ -109,6 +161,23 @@ class MempoolSpaceSource(DataSource):
             value = self._hashrate_cache[1] if self._hashrate_cache else None
         self._hashrate_cache = (now, value)
         return value
+
+    async def network_history(self, range_key: str) -> NetworkHistory:
+        """Network hashrate and difficulty over one of ``HISTORY_RANGES`` (one request). Raises SourceError if unreadable.
+
+        The same reply family as the current hashrate above: ``hashrates`` rows of ``timestamp`` and ``avgHashrate``, and
+        ``difficulty`` rows (one per adjustment) of a time and ``difficulty``. The current difficulty closes the step
+        line at the newest hashrate time, because the difficulty in force today is the last adjustment's.
+        """
+        data = await self._get(f"/api/v1/mining/hashrate/{HISTORY_RANGES[range_key].path}")
+        if not isinstance(data, dict):
+            raise SourceBadResponse("the network history was not an object")
+        hashrate = _history_points(data.get("hashrates"), "avgHashrate", "hashrate", minimum_exclusive=False)
+        difficulty = _history_points(data.get("difficulty"), "difficulty", "difficulty", minimum_exclusive=True)
+        current = to_float(data.get("currentDifficulty"))
+        if current and current > 0 and difficulty and hashrate and hashrate[-1][0] > difficulty[-1][0]:
+            difficulty.append((hashrate[-1][0], current))
+        return NetworkHistory(hashrate=_thin(hashrate), difficulty=_thin(difficulty))
 
     async def network(self) -> NetworkSnapshot | None:
         results = await asyncio.gather(

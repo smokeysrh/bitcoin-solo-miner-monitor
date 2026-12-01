@@ -93,6 +93,13 @@ class NetworkSnapshot(_M):
     warnings: list[str] = Field(default_factory=list)
 
 
+class NetworkHistory(_M):
+    """Bitcoin network hashrate (H/s) and difficulty over a past range, oldest first, as (unix seconds, value)."""
+
+    hashrate: list[tuple[float, float]] = Field(default_factory=list)
+    difficulty: list[tuple[float, float]] = Field(default_factory=list)
+
+
 class NodeRefusal(_M):
     """Why a Bitcoin node will not talk to this app and what to change: plain words for people, stable codes for agents.
 

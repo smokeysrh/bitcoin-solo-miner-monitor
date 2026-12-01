@@ -1,0 +1,15 @@
+{
+  "hashrates": [
+    {"timestamp": 1760000000, "avgHashrate": 8.1e+20},
+    {"timestamp": 1760086400, "avgHashrate": 8.3e+20},
+    {"timestamp": 1760172800, "avgHashrate": 8.2e+20},
+    {"timestamp": 1760259200, "avgHashrate": 8.6e+20},
+    {"timestamp": 1760345600, "avgHashrate": 8.8e+20}
+  ],
+  "difficulty": [
+    {"timestamp": 1758800000, "difficulty": 1.1e+14, "height": 913248},
+    {"timestamp": 1759900000, "difficulty": 1.15e+14, "height": 915264}
+  ],
+  "currentHashrate": 8.8e+20,
+  "currentDifficulty": 1.2e+14
+}

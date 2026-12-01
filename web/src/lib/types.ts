@@ -423,6 +423,22 @@ export interface SoloBlocksResult {
   limit: number
 }
 
+/** Bitcoin network history (GET /network/history): two series for charts, oldest first, times in unix seconds. */
+export interface NetworkHistoryResult {
+  /** false when outside lookups are off: `message` explains it and the series are not a finding */
+  available: boolean
+  message: string | null
+  range: string
+  ranges: string[]
+  hashrate: { t: number[]; hashrate_hs: number[] }
+  difficulty: { t: number[]; difficulty: number[] }
+  source: string | null
+  fetched_at: number | null
+  /** a refresh failed and the series are the last good ones; `error` says why */
+  stale: boolean
+  error: string | null
+}
+
 // ----------------------------------------------------------------------------------- events & alerts
 
 export interface AppEvent {

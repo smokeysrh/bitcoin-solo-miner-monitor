@@ -44,7 +44,7 @@ const BITCOIN: PageCase = {
   name: 'Bitcoin',
   key: 'bitcoin_page',
   page: BitcoinPage,
-  cards: ['Key numbers', 'Difficulty adjustment', 'Next halving', 'Your Bitcoin node', 'Your pool', 'Latest blocks', 'Blocks you found', 'Data sources'].map(byLabel),
+  cards: ['Key numbers', 'Difficulty adjustment', 'Next halving', 'Network history', 'Your Bitcoin node', 'Your pool', 'Latest blocks', 'Blocks you found', 'Data sources'].map(byLabel),
   link: '/settings/sources',
 }
 const ODDS: PageCase = {
@@ -196,6 +196,11 @@ beforeEach(() => {
   live.loaded = true
   live.network = NETWORK
   live.odds = ODDS_DATA
+  // The Network history card asks for its own data; layouts are what is under test here, so it answers "not available".
+  vi.spyOn(api, 'networkHistory').mockResolvedValue({
+    available: false, message: 'Outside lookups are turned off.', range: '1y', ranges: ['90d', '180d', '1y', '2y'],
+    hashrate: { t: [], hashrate_hs: [] }, difficulty: { t: [], difficulty: [] }, source: null, fetched_at: null, stale: false, error: null,
+  })
   vi.spyOn(api, 'updateSettings').mockImplementation(async (body) => {
     server = mergeSettings(server, body)
     return server
