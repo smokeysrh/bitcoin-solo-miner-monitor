@@ -69,15 +69,20 @@ def test_the_ranges_are_the_four_the_page_offers_and_map_to_mempool_space_names(
 async def test_the_source_reads_both_series_oldest_first_and_carries_the_current_difficulty_to_the_newest_hashrate_time():
     history = await FakeMempool().source().network_history("1y")
     assert history.hashrate == [(r["timestamp"], r["avgHashrate"]) for r in FIXTURE["hashrates"]]
-    assert history.difficulty == [(r["timestamp"], r["difficulty"]) for r in FIXTURE["difficulty"]] + [
-        (FIXTURE["hashrates"][-1]["timestamp"], FIXTURE["currentDifficulty"])
+    assert history.difficulty == [
+        *[(r["timestamp"], r["difficulty"]) for r in FIXTURE["difficulty"]],
+        (FIXTURE["hashrates"][-1]["timestamp"], FIXTURE["currentDifficulty"]),
     ]
 
 
 async def test_unsorted_duplicate_and_unreadable_rows_are_cleaned_not_charted():
     payload = {
-        "hashrates": rows((300, 3e20), (100, 1e20), (200, 2e20), (200, 2.5e20), ("x", 1e20), (400, None), (500, -1.0), (600, "n/a"), (0, 1e20))
-        + ["not a row", None, {"avgHashrate": 5e20}],
+        "hashrates": [
+            *rows((300, 3e20), (100, 1e20), (200, 2e20), (200, 2.5e20), ("x", 1e20), (400, None), (500, -1.0), (600, "n/a"), (0, 1e20)),
+            "not a row",
+            None,
+            {"avgHashrate": 5e20},
+        ],
         # difficulty rows may say `time` instead of `timestamp`; a difficulty can never be zero
         "difficulty": rows((150, 1e14), (50, 0), (250, 1.2e14), key="difficulty", time_key="time"),
     }

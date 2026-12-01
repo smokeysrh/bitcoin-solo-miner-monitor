@@ -42,7 +42,7 @@ test('desktop: both charts draw the demo history and the footnote says it is dem
     const box = await chart.locator('canvas').first().boundingBox()
     expect(box?.width ?? 0).toBeGreaterThan(MIN_CHART_WIDTH_PX)
   }
-  await expect(card(page)).toContainText('Demo data, not the real network.')
+  await expect(card(page)).toContainText('Demo data.')
   await expect(card(page).getByRole('alert')).toHaveCount(0)
   await expect(page.getByText('No history for this range yet')).toHaveCount(0)
   expect(w.errors).toEqual([])
@@ -73,7 +73,7 @@ test('desktop: outside lookups off reads as a plain message with a way to Settin
   await page.route(HISTORY_ROUTE, (route) =>
     route.fulfill({
       json: {
-        available: false, message: 'This app is running in offline mode, so it does not ask mempool.space for network history.', range: '1y',
+        available: false, message: 'This app is in offline mode, so network history from mempool.space waits until you go online.', range: '1y',
         ranges: ['90d', '180d', '1y', '2y'], hashrate: { t: [], hashrate_hs: [] }, difficulty: { t: [], difficulty: [] },
         source: null, fetched_at: null, stale: false, error: null,
       },

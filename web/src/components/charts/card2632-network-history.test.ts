@@ -151,7 +151,7 @@ describe('card 2632: Network history card', () => {
     wrappers.splice(0).forEach((w) => w.unmount())
     vi.spyOn(api, 'networkHistory').mockResolvedValue(result({ source: 'demo' }))
     const demo = await mountCard()
-    expect(demo.text()).toContain('Demo data, not the real network.')
+    expect(demo.text()).toContain('Demo data.')
     expect(demo.text()).not.toContain('mempool.space')
   })
 

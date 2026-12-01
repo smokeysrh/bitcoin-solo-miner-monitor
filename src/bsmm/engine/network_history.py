@@ -115,7 +115,7 @@ class NetworkHistoryService:
 
     def _why_off(self) -> str:
         if self.network.offline:
-            return "This app is running in offline mode, so it does not ask mempool.space for network history."
+            return "This app is in offline mode, so network history from mempool.space waits until you go online."
         if not self.network.settings.current.network.use_public_apis:
             return "Outside lookups are turned off. Turn on “Use mempool.space” in Settings > Node & pool to see network history."
         return "No mempool.space source is connected yet. Add one in Settings > Node & pool to see network history."

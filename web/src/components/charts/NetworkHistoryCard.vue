@@ -66,7 +66,7 @@ const staleError = computed<unknown>(() => error.value ?? (data.value?.stale ? d
 const footnote = computed(() => {
   const d = data.value
   if (!d?.available) return undefined
-  if (d.source === 'demo') return 'Demo data, not the real network.'
+  if (d.source === 'demo') return 'Demo data.'
   return `Source: mempool.space, checked ${fmt.formatDateTime(d.fetched_at)}.`
 })
 
