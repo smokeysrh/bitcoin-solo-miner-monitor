@@ -55,7 +55,7 @@ def demo_solo_blocks(now: float) -> dict[SoloPool, list[BlockInfo]]:
 
 def _demo_growth(days_ago: float) -> float:
     """How much lower the demo network was this many days ago (1.0 today)."""
-    return DEMO_ANNUAL_GROWTH ** (-days_ago / DAYS_PER_YEAR)
+    return float(DEMO_ANNUAL_GROWTH ** (-days_ago / DAYS_PER_YEAR))  # float ** float is typed Any
 
 
 def demo_network_history(now: float, days: int) -> NetworkHistory:
