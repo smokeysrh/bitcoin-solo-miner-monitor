@@ -44,6 +44,43 @@ Everything below is also available as JSON at http://YOUR-SERVER:8420/api/v1/age
 5. Test without saving: POST /api/v1/sources/test (MCP: configure_source with test_only=true). needs_login and computer_not_allowed have two api_steps: send the first body with the placeholders replaced by the user's login. unreachable has one api_step, a re-check with no login: after the user says the network or node is fixed, send it unchanged; the reply is what the node answers now, so continue from that reply's refusal.reason. cookie_unreadable has none: after the node runs or the cookie path is fixed, read GET /api/v1/node. A failed test returns a new refusal: repeat from its reason.
 6. Add after the user approves, once a test with their login succeeds: POST /api/v1/sources with the second api_steps body (a refused add returns 422 connection_failed with the same refusal under error.details). Then GET /api/v1/node should show reachable true and refusal null. Report the result in plain English.
 
+## Pull data into another app (read-only)
+
+1. Check how this server is protected: `GET /api/v1/meta`
+   No login needed. auth.mode 'password' means every call below needs a token. auth.mode 'none' means nothing is checked: any computer on the network can do everything, and a wrong token is let through too. Ask the user to set a password (Settings > Security, or bsmm password) before another app gets access.
+2. Create a read token for the app: `POST /api/v1/auth/tokens` with body `{"name":"my app","scope":"read","expires_days":365}`
+   Needs an admin session or admin token, so the user does this step. On the server itself: bsmm token create --name "my app" --scope read --days 365. The token is shown once. Keep it in the app's secret store, never in logs or chat. Send it on every call as 'Authorization: Bearer <token>'.
+3. Confirm the token and its scope: `GET /api/v1/auth/me`
+   Expect scope 'read' and via 'token'. via 'none' or 'public' means the server does not check tokens (no password, or public read is on): data still flows, but the token protects nothing. 401 auth_required: the token is wrong, revoked or expired; stop and ask the user for a new one.
+4. Miners: state, readings, shares, firmware (every 30 to 60 s): `GET /api/v1/devices`
+   One entry per miner: id, name, model (model_override replaces it when set), status, status_since, last_seen_at, consecutive_failures, firmware, hashrate_smooth_hs (about 45 s), and telemetry with ts, hashrate_hs, hashrate_1m_hs (null when the firmware does not report it), temp_asic_c, power_w, efficiency_j_th, uptime_s, best_diff, shares_accepted, shares_rejected. One miner: GET /api/v1/devices/{id}. Do not call POST /api/v1/devices/{id}/poll to refresh: the app already reads each miner.
+5. Fleet totals (every 30 to 60 s): `GET /api/v1/fleet`
+   updated_at is the server's clock at the moment of the call: use it as 'now' when you work out how old other times are.
+6. History for one miner (about every minute): `GET /api/v1/devices/{id}/history?range=30m&step=60&metrics=hashrate_hs,temp_asic_c,power_w`
+   t is a list of Unix seconds and series.<metric> is a list of the same length; null is a gap. Fleet totals: GET /api/v1/fleet/history?range=30m&step=60&metrics=hashrate_hs,power_w.
+7. Pool: workers, pool-side hashrate, last share (every 60 s): `GET /api/v1/pool`
+   pools[].workers[].device_ids lists the miners that use that payout address and worker name (empty: no match; two or more: miners share the name). Also name, checked_at, reachable, error, hashrate_hs (your address), pool_hashrate_hs (whole pool) and last_share.
+8. Odds and power cost (every 60 s): `GET /api/v1/odds`
+   horizons.day.probability and horizons.year.probability (fractions 0 to 1), expected_seconds, hashrate (H/s used), economics.price_per_kwh, economics.power_w, economics.cost_per_day, economics.currency, as_of.
+9. Network and node (every 60 s): `GET /api/v1/network`
+   height, difficulty, network_hashrate_hs, epoch (next_retarget_height, blocks_remaining, estimated_change_pct, estimated_date, seconds_remaining), stale, field_sources, updated_at. Your node: GET /api/v1/node gives configured, synced, node.blocks, node.headers, node.connections, node.checked_at.
+10. Blocks you found: the permanent list (every 1 to 5 minutes): `GET /api/v1/blocks/found`
+   blocks[]: height, ts, hash, address, reward_sats, device_id, source, data.pool. device_id is set only when exactly one miner used the paying address, otherwise null. orphaned[] holds found blocks the chain later replaced; they are not counted.
+11. Alerts and the activity log (every 30 to 60 s): `GET /api/v1/alerts/active`
+   Each active alert has since, severity, title, device_id. The log: GET /api/v1/events?since=<Unix seconds>&limit=500, newest first, with ts, type, severity, device_id, title, id. since includes events at exactly that time, so remember the highest id you stored and skip ids you have. More than limit events: follow next_before_id as before_id.
+12. Revoke or rotate the token: `DELETE /api/v1/auth/tokens/{token_id}`
+   Admin only. Rotate: create the new token (step 2), switch the app to it, check last_used_at on the new one in GET /api/v1/auth/tokens, then delete the old one. From the server: bsmm token list, bsmm token revoke <id>. A revoked token gets 401 on its next call.
+
+- A read token can only look. It cannot change anything, and no call returns a secret (RPC passwords, bot tokens, webhook URLs and the password are never sent). It does show miner addresses, payout addresses, settings and the addresses of your sources, so keep it as private as the dashboard.
+- How often: the app reads each miner every 10 s by default and its node or pool every 12 to 60 s. Asking more often gives the same numbers. Poll one call at a time and keep the last good answer.
+- Times are Unix seconds (UTC): ts, since, status_since, last_seen, last_share and every name ending in _at or _ts. The exception is estimated_date (in epoch and halving), which is ISO 8601 text. Work out an age as server now minus the time, with server now taken from GET /api/v1/fleet updated_at, not from your own clock.
+- A miner is current when its status is online, degraded or paused and telemetry.ts is no older than the larger of 30 s and three polling periods (its poll_interval_s, else settings polling.interval_s). GET /metrics gives that verdict ready-made as bsmm_device_up (read scope). An offline miner keeps its last reading in telemetry: show it with telemetry.ts and last_seen_at, never as current. null means the miner did not report that value; it is not zero.
+- network.stale is true when the height or difficulty is older than 10 minutes or its source failed its last poll; network.field_sources.<field> gives that value's source, ts and stale. epoch.seconds_remaining was worked out at network.updated_at, so count down from epoch.estimated_date when it is set. For the pool use checked_at, reachable and error; for the node, node.checked_at and node.reachable.
+- Units are in the field names: hashrate_hs is H/s, power_w watts, temp_asic_c Celsius, efficiency_j_th J/TH, *_s seconds, *_pct percent, reward_sats satoshis. In odds, hashrate and network_hashrate are H/s, difficulty is a plain number, probability is a fraction from 0 to 1, and economics amounts are in economics.currency.
+- Which miner found a block: a block pays an address, so GET /api/v1/blocks/found names a miner only when one miner used that address. A miner's own block counter going up is a block_found event in GET /api/v1/events?type=block_found with data.source 'device' and its device_id.
+- Errors are {"error": {"code", "message", "hint", "status"}}; switch on code. 401 auth_required: token missing, wrong, revoked or expired, so stop and ask the user. 403 insufficient_scope: the token is too weak for that call. 400 invalid_host: use the server's LAN IP address in the URL, or ask the user to list the host name in BSMM_ALLOWED_HOSTS. 404 not_found: the miner was removed. 429 rate_limited exists only on POST /api/v1/auth/login: the data calls are not rate limited. 502 or a timeout: keep showing the last good answer with its age and retry later.
+- Reaching the server from another computer: it listens on every network card, port 8420, by default (BSMM_HOST and BSMM_PORT change that). Use http://<server LAN IP>:8420.
+
 ## Authentication
 
 - Read http://YOUR-SERVER:8420/api/v1/meta first (no login). If `auth.mode` is `none`, no credentials are needed.
@@ -60,6 +97,7 @@ Everything below is also available as JSON at http://YOUR-SERVER:8420/api/v1/age
 - Which blocks did solo pools find lately? -> GET /api/v1/blocks/solo (the latest 20 from mempool.space, newest first; `yours` marks a block that paid one of the user's addresses; `available: false` means outside lookups are off; a 502 means mempool.space could not be read, which is not the same as no blocks)
 - A found node refuses the app (401/403) -> Follow the refusal flow: read refusal.reason (needs_login, computer_not_allowed, unreachable, cookie_unreadable) on the node under the discovery result's 'sources', or at GET /api/v1/node, and tell the user refusal.next_step
 - History / charts -> GET /api/v1/fleet/history?range=24h&metrics=hashrate_hs,power_w
+- Show my miner data in another app -> Follow the data feed recipe (llms.txt: 'Pull data into another app'; guide keys data_feed_recipe and data_feed_notes): a read token, GET /api/v1/auth/me, then GET calls only
 - Live updates -> GET /api/v1/stream?topics=device,event,fleet (Server-Sent Events)
 - Prometheus / Grafana -> GET /metrics
 - Report a bug -> Attach the output of GET /api/v1/system/diagnostics to a GitHub issue
