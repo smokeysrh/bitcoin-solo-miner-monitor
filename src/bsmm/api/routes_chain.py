@@ -24,7 +24,7 @@ from bsmm.sources.base import (
     url_has_login,
 )
 from bsmm.sources.bitcoin_core import LOGIN_RECIPE, check_cookie_option, node_host
-from bsmm.sources.mempool_space import SOLO_POOLS
+from bsmm.sources.mempool_space import DEFAULT_HISTORY_RANGE, HISTORY_RANGES, SOLO_POOLS
 
 router = APIRouter()
 
@@ -39,6 +39,23 @@ async def _my_block_hashes(ctx: AppContext) -> set[str]:
             description="Merged from your node, your pool and mempool.space, in that order of preference. `source` says which one answered.")
 async def network(ctx: AppContext = Depends(get_ctx), _: Principal = Depends(require("read"))) -> dict[str, Any]:
     return ctx.network.state.model_dump(mode="json", exclude={"pools"})
+
+
+@router.get("/network/history", tags=["bitcoin"], operation_id="getNetworkHistory",
+            summary="Bitcoin network hashrate and difficulty history over a past range",
+            description="Two series for charts: `hashrate` (`t` in unix seconds and `hashrate_hs`) and `difficulty` (`t` and `difficulty`, one point per adjustment), "
+            f"oldest first. `range` is one of {', '.join(HISTORY_RANGES)} (default {DEFAULT_HISTORY_RANGE}); anything else is a 400. "
+            "The data comes from mempool.space and is cached for 30 minutes per range. `available: false` means outside lookups are off (`message` says so); "
+            "that is not an error and not an empty history. `stale: true` means a refresh failed and the series are the last good ones. "
+            "If nothing could be read at all the answer is a 502 error. Demo mode returns synthetic history.")
+async def network_history(
+    range: str = Query(DEFAULT_HISTORY_RANGE, description=f"One of {', '.join(HISTORY_RANGES)}"),
+    ctx: AppContext = Depends(get_ctx),
+    _: Principal = Depends(require("read")),
+) -> dict[str, Any]:
+    if range not in HISTORY_RANGES:
+        raise bad_request(f"Unknown range {range!r}.", "Valid: " + ", ".join(HISTORY_RANGES))
+    return (await ctx.network_history.get(range)).model_dump(mode="json")
 
 
 @router.get("/node", tags=["bitcoin"], operation_id="getNode", summary="Your Bitcoin node: sync, peers, mempool, version")

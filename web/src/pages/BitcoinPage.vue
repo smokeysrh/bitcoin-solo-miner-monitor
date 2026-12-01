@@ -7,6 +7,7 @@ import { useNowSec } from '@/composables/useNowSec'
 import { kindLabel, sourceLabel } from '@/lib/labels'
 import type { PageCard } from '@/lib/pageLayout'
 import { useLive } from '@/stores/live'
+import NetworkHistoryCard from '@/components/charts/NetworkHistoryCard.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
@@ -26,6 +27,7 @@ const CARDS: PageCard[] = [
   { id: 'key-numbers', title: 'Key numbers', cell: 'lg:col-span-12' },
   { id: 'difficulty', title: 'Difficulty adjustment', cell: 'lg:col-span-6' },
   { id: 'halving', title: 'Next halving', cell: 'lg:col-span-6' },
+  { id: 'history', title: 'Network history', cell: 'lg:col-span-12' },
   { id: 'node', title: 'Your Bitcoin node', cell: 'lg:col-span-6' },
   { id: 'pool', title: 'Your pool', cell: 'lg:col-span-6' },
   { id: 'blocks', title: 'Latest blocks', cell: 'lg:col-span-8 lg:row-span-2' },
@@ -93,6 +95,10 @@ const mempoolFill = computed(() => (node.value?.mempool_bytes && node.value.memp
           ]" />
         </div>
       </MetricCard>
+    </template>
+
+    <template #history>
+      <NetworkHistoryCard />
     </template>
 
     <template #node>

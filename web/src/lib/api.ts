@@ -24,6 +24,7 @@ import type {
   Insight,
   Me,
   Meta,
+  NetworkHistoryResult,
   NetworkState,
   NodeStatus,
   Odds,
@@ -262,6 +263,7 @@ export const api = {
 
   // bitcoin
   network: () => get<NetworkState>('/network'),
+  networkHistory: (range: string, signal?: AbortSignal) => get<NetworkHistoryResult>('/network/history', { range }, signal),
   node: () => get<{ configured: boolean; node: NodeStatus | null; behind_by: number | null }>('/node'),
   pool: () => get<{ pools: PoolStatus[] }>('/pool'),
   recentBlocks: () => get<{ blocks: BlockInfo[] }>('/blocks/recent').then((r) => r.blocks),

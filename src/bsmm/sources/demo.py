@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from typing import ClassVar
 
@@ -10,6 +11,7 @@ from bsmm.sources.base import (
     BlockInfo,
     ConnectionTest,
     DataSource,
+    NetworkHistory,
     NetworkSnapshot,
     NodeStatus,
     PoolStatus,
@@ -24,6 +26,11 @@ EX_ADDR = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"
 _T0 = time.time()
 SECONDS_PER_DAY = 86_400
 BLOCKS_PER_DAY = 144
+DAYS_PER_YEAR = 365
+#: The demo network grows by half a year over year, so older history is lower and today's value is the live one.
+DEMO_ANNUAL_GROWTH = 1.5
+DIFFICULTY_PERIOD_DAYS = 14  # 2016 blocks at about ten minutes each
+DEMO_LAST_ADJUSTMENT_DAYS_AGO = 3
 #: (days ago, index into SOLO_POOLS), newest first. Fixed, so the demo list is the same on every start.
 DEMO_SOLO_BLOCKS: tuple[tuple[float, int], ...] = (
     (2.4, 0), (7.9, 1), (15.3, 0), (21.6, 2), (29.1, 1), (36.8, 0), (44.2, 3), (53.0, 0), (61.5, 1), (70.9, 4),
@@ -44,6 +51,31 @@ def demo_solo_blocks(now: float) -> dict[SoloPool, list[BlockInfo]]:
         by_pool[SOLO_POOLS[pool_index]].append(
             BlockInfo(hash=digest, height=height, ts=now - days_ago * SECONDS_PER_DAY, tx_count=2000 + height % 2500))
     return by_pool
+
+
+def _demo_growth(days_ago: float) -> float:
+    """How much lower the demo network was this many days ago (1.0 today)."""
+    return DEMO_ANNUAL_GROWTH ** (-days_ago / DAYS_PER_YEAR)
+
+
+def demo_network_history(now: float, days: int) -> NetworkHistory:
+    """A believable synthetic network history: daily hashrate with a little wobble and a difficulty step every two weeks.
+
+    Smooth, fixed formulas (no randomness), so the same day gives the same chart; it ends on the demo's current values.
+    """
+    today = now - now % SECONDS_PER_DAY
+    hashrate = [
+        (today - age * SECONDS_PER_DAY, NET_HASHRATE * _demo_growth(age) * (1 + 0.04 * math.sin(age * 1.7) + 0.02 * math.sin(age * 0.37)))
+        for age in range(days, -1, -1)
+    ]
+    difficulty: list[tuple[float, float]] = []
+    for step in range(days // DIFFICULTY_PERIOD_DAYS, -1, -1):
+        age = step * DIFFICULTY_PERIOD_DAYS
+        when = today - (age + DEMO_LAST_ADJUSTMENT_DAYS_AGO) * SECONDS_PER_DAY
+        if when >= today - days * SECONDS_PER_DAY:
+            difficulty.append((when, DIFFICULTY * _demo_growth(age) * (1 + 0.015 * math.sin(step * 2.3))))
+    difficulty.append((today, DIFFICULTY))  # the step in force today carries on to today
+    return NetworkHistory(hashrate=hashrate, difficulty=difficulty)
 
 
 class DemoSource(DataSource):
