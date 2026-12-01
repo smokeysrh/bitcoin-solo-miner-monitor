@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 
 from bsmm.engine.network import NetworkService
-from bsmm.sources.base import NetworkHistory, SourceError
+from bsmm.sources.base import NetworkHistory, SourceError, hide_url_login
 from bsmm.sources.demo import demo_network_history
 from bsmm.sources.mempool_space import HISTORY_RANGES, MempoolSpaceSource
 
@@ -55,6 +55,21 @@ class NetworkHistoryResult(BaseModel):
     #: True when a refresh failed and the series are the last good ones; ``error`` says why
     stale: bool = False
     error: str | None = None
+
+
+def shown_address(base: str) -> str:
+    """The source address as it may be shown: a saved user name or password becomes ``***``."""
+    return hide_url_login(base) or base
+
+
+def hide_login_in(text: str, base: str) -> str:
+    """``text`` with the address's login removed, also where a source error repeated the address (possibly cut short)."""
+    text = text.replace(base, shown_address(base))
+    userinfo = base.split("//", 1)[-1].split("/", 1)[0].rpartition("@")[0]
+    for secret in (userinfo, *userinfo.split(":")):
+        if secret:
+            text = text.replace(secret, "***")
+    return text
 
 
 def to_result(history: NetworkHistory, range_key: str, *, source: str, fetched_at: float) -> NetworkHistoryResult:
@@ -107,11 +122,13 @@ class NetworkHistoryService:
             return fresh
 
     async def _fetch(self, source: MempoolSpaceSource, range_key: str) -> NetworkHistoryResult:
+        shown = shown_address(source.base)
         try:
             history = await source.network_history(range_key)
         except SourceError as e:
-            raise NetworkHistoryUnavailable(f"Could not read network history from {source.base}: {e}") from e
-        return to_result(history, range_key, source=source.base, fetched_at=time.time())
+            # an address saved with a login by an earlier release must not reach the response, the error body or the log
+            raise NetworkHistoryUnavailable(f"Could not read network history from {shown}: {hide_login_in(str(e), source.base)}") from e
+        return to_result(history, range_key, source=shown, fetched_at=time.time())
 
     def _why_off(self) -> str:
         if self.network.offline:

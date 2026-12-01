@@ -7,6 +7,7 @@ records every request path. Demo mode is run with an HTTP client that fails the 
 from __future__ import annotations
 
 import json
+import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -30,20 +31,22 @@ DAY = 86_400
 class FakeMempool:
     """A fake mempool.space: serves one history reply for every range and records the paths asked for."""
 
-    def __init__(self, payload: Any = None, *, down: bool = False) -> None:
+    def __init__(self, payload: Any = None, *, down: bool = False, url: str = "https://mempool.example", down_text: str = "connection refused") -> None:
         self.payload = FIXTURE if payload is None else payload
         self.down = down
+        self.url = url
+        self.down_text = down_text  # ``{url}`` becomes the full request address, as some transport errors repeat it
         self.paths: list[str] = []
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.paths.append(request.url.path)
         if self.down:
-            raise httpx.ConnectError("connection refused", request=request)
+            raise httpx.ConnectError(self.down_text.format(url=request.url), request=request)
         return httpx.Response(200, json=self.payload)
 
     def source(self) -> MempoolSpaceSource:
         client = httpx.AsyncClient(transport=httpx.MockTransport(self._handle), timeout=5)
-        return MempoolSpaceSource(Source(id="s", kind="mempool_space", name="m", url="https://mempool.example"), {}, client)
+        return MempoolSpaceSource(Source(id="s", kind="mempool_space", name="m", url=self.url), {}, client)
 
 
 def use_mempool(monkeypatch: pytest.MonkeyPatch, ctx: AppContext, site: FakeMempool) -> None:
@@ -252,6 +255,43 @@ async def test_a_failed_refresh_keeps_the_last_answer_marked_stale(api, monkeypa
     site.down = False
     recovered = (await c.get("/api/v1/network/history")).json()
     assert recovered["stale"] is False and recovered["error"] is None
+
+
+async def test_a_login_saved_in_the_source_address_never_reaches_the_response_the_error_or_the_log(api, monkeypatch, caplog):
+    from bsmm.engine.network_history import NETWORK_HISTORY_CACHE_S
+
+    user, password = "rpcuser", "hunter2secret"
+    shown = "https://***@mempool.example"
+    c, ctx, _ = api
+    # a source saved by an earlier release with a login in its address; the failed lookups repeat the full address, as some transport errors do
+    site = FakeMempool(url=f"https://{user}:{password}@mempool.example", down=True, down_text="boom at {url}")
+    use_mempool(monkeypatch, ctx, site)
+
+    def assert_clean(text: str) -> None:
+        assert user not in text and password not in text, text
+
+    failed = await c.get("/api/v1/network/history")  # nothing cached yet: the error body
+    assert failed.status_code == 502, failed.text
+    assert failed.json()["error"]["code"] == "network_history_unavailable"
+    assert shown in failed.json()["error"]["message"]
+    assert_clean(failed.text)
+
+    site.down = False
+    fresh = await c.get("/api/v1/network/history")  # the response `source`
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["source"] == shown
+    assert_clean(fresh.text)
+
+    start = time.monotonic()
+    ctx.network_history.clock = lambda: start + NETWORK_HISTORY_CACHE_S + 1
+    site.down = True
+    with caplog.at_level(logging.WARNING, logger="bsmm.engine.network_history"):
+        stale = await c.get("/api/v1/network/history")  # the stale `error` and the log line
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["stale"] is True and shown in stale.json()["error"]
+    assert_clean(stale.text)
+    assert "Network history refresh failed" in caplog.text
+    assert_clean(caplog.text)
 
 
 async def test_the_endpoint_is_in_the_openapi_schema_with_a_clear_summary(api):
